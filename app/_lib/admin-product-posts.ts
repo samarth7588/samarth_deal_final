@@ -16,6 +16,7 @@ export type AdminProductPost = {
   rating: number | string | null;
   serial_number: number | null;
   published_at: string | null;
+  manual_over: boolean | null;
   status: "draft" | "live" | "over";
   created_at: string;
   updated_at: string;
@@ -29,7 +30,7 @@ export type AdminProductPostsResult = {
 const baseSelect = "id, image_url, description, status, created_at, updated_at";
 const baseSelectWithSerial = `${baseSelect}, serial_number`;
 const metadataFallbackSelect = "id, image_url, description, product_name, brand, platform, order_price, less_price, status, created_at, updated_at, serial_number";
-const metadataSelect = "id, image_url, description, product_name, brand, platform, order_price, less_price, status, created_at, updated_at, published_at, rating, serial_number";
+const metadataSelect = "id, image_url, description, product_name, brand, platform, order_price, less_price, status, manual_over, created_at, updated_at, published_at, rating, serial_number";
 
 async function normalizePost(row: Record<string, unknown>): Promise<AdminProductPost> {
   const description = String(row.description);
@@ -49,7 +50,19 @@ async function normalizePost(row: Record<string, unknown>): Promise<AdminProduct
     rating: validRating(row.rating),
     serial_number: validSerialNumber(row.serial_number),
     published_at: typeof row.published_at === "string" ? row.published_at : null,
-    status: row.status === "live" || row.status === "over" ? row.status : "draft",
+    manual_over:
+      row.manual_over === true
+        ? true
+        : row.manual_over === false
+          ? false
+          : row.status === "over"
+            ? null
+            : false,
+    status: row.manual_over === true
+      ? "over"
+      : row.status === "live" || row.status === "over"
+        ? row.status
+        : "draft",
     created_at: String(row.created_at),
     updated_at: String(row.updated_at),
   };

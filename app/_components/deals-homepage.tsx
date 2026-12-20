@@ -4,6 +4,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import type { ProductPost } from "../_lib/product-posts";
+import type {
+  SlotAvailabilityFreshness,
+  SlotAvailabilityResponse,
+} from "../_lib/order-form-slots";
+import { effectiveProductPostStatus } from "../_lib/product-post-status";
 import ProductPostCard from "./product-post-card";
 import Header from "./header";
 
@@ -15,7 +20,9 @@ interface DealsHomepageProps {
 
 type VisibleProductPost = {
   post: ProductPost;
-  status: ProductPost["status"] | "checking";
+  status: ProductPost["status"] | "checking" | "unavailable";
+  freshness?: SlotAvailabilityFreshness;
+  availability?: SlotAvailabilityResponse;
 };
 
 type ProductPostPageResponse = {
@@ -44,7 +51,7 @@ export default function DealsHomepage({
   const [detectedStatuses, setDetectedStatuses] = useState<
     Record<
       string,
-      { formUrl: string; status: ProductPost["status"] | "checking" | "unavailable" }
+      { formUrl: string; status: ProductPost["status"] | "checking" | "unavailable" | "unknown"; freshness?: SlotAvailabilityFreshness; availability?: SlotAvailabilityResponse }
     >
   >({});
   const closeDialogRef = useRef<HTMLButtonElement>(null);
@@ -54,30 +61,70 @@ export default function DealsHomepage({
   const normalizedQuery = query.trim().toLowerCase();
   const previousInitialPostsRef = useRef(initialPosts);
   const visiblePosts: VisibleProductPost[] = posts.map((post) => {
-    const detectedStatus = detectedStatuses[post.id]?.formUrl === post.order_form_url
-      ? detectedStatuses[post.id].status
+    const isLegacyClosure = post.status === "over" && post.manual_over === null;
+    const detected = detectedStatuses[post.id]?.formUrl === post.order_form_url
+      ? detectedStatuses[post.id]
       : null;
+    const detectedStatus =
+      detected?.status === "live" || detected?.status === "over"
+        ? detected.status
+        : null;
     return {
       post,
-      status:
-        post.order_form_url &&
-        detectedStatus &&
-        detectedStatus !== "unavailable"
-          ? detectedStatus
-          : post.status,
+      status: post.manual_over === true || isLegacyClosure
+        ? "over"
+        : detected?.status === "checking"
+          ? "checking"
+          : detected?.status === "unavailable" || detected?.status === "unknown"
+            ? "unavailable"
+            : effectiveProductPostStatus(post.status, post.manual_over, detectedStatus),
+      freshness: post.manual_over ? "fresh" : detected?.freshness,
+      availability: detected?.availability,
     };
   });
   const livePosts = visiblePosts.filter(({ post, status }) =>
-    status === "checking" ? post.status === "live" : status === "live",
+    status === "checking" || status === "unavailable"
+      ? post.status === "live"
+      : status === "live",
   );
   const overPosts = visiblePosts.filter(({ post, status }) =>
-    status === "checking" ? post.status === "over" : status === "over",
+    status === "checking" || status === "unavailable"
+      ? post.status === "over"
+      : status === "over",
   );
 
-  const renderProductCard = ({ post, status }: VisibleProductPost) => (
+  const renderProductCard = ({ post, status, freshness, availability }: VisibleProductPost) => (
     <ProductPostCard
       key={post.id}
-      onDetectionResult={(detectedStatus) =>
+      freshness={freshness}
+      availability={availability}
+      manualOver={post.manual_over === true || (post.status === "over" && post.manual_over === null)}
+      onAvailabilityResult={(availability) =>
+        setDetectedStatuses((current) => {
+          const formUrl = post.order_form_url;
+          if (!formUrl) return current;
+          const previous = current[post.id];
+          if (
+            previous?.formUrl === formUrl &&
+            previous.status === availability.status &&
+            previous.freshness === availability.freshness &&
+            JSON.stringify(previous.availability) === JSON.stringify(availability)
+          ) {
+            return current;
+          }
+          return {
+            ...current,
+            [post.id]: {
+              formUrl,
+              status: availability.status,
+              freshness: availability.freshness,
+              availability,
+            },
+          };
+        })
+      }
+      onDetectionResult={(detectedStatus) => {
+        if (detectedStatus !== "checking" && detectedStatus !== "unavailable") return;
         setDetectedStatuses((current) => {
           const formUrl = post.order_form_url;
           if (!formUrl) return current;
@@ -85,10 +132,19 @@ export default function DealsHomepage({
           if (previous?.formUrl === formUrl && previous.status === detectedStatus) {
             return current;
           }
-          return { ...current, [post.id]: { formUrl, status: detectedStatus } };
-        })
-      }
+          return {
+            ...current,
+            [post.id]: {
+              ...previous,
+              formUrl,
+              status: detectedStatus,
+              freshness: detectedStatus === "checking" ? "checking" : "unavailable",
+            },
+          };
+        });
+      }}
       post={post}
+      postId={post.id}
       status={status}
     />
   );

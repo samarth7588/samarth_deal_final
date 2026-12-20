@@ -8,7 +8,9 @@ import CreateDealForm from "./create-deal/create-deal-form";
 import DeleteProductPostButton from "./delete-product-post-button";
 import {
   deleteProductPostFormAction,
+  releaseLegacyProductPostAction,
   setProductPostStatusAction,
+  syncProductPostAvailabilityAction,
 } from "./create-deal/product-post-actions";
 import { getJayShakthiOrderFormUrl } from "../_lib/order-form-slots";
 import { firstProductOrderLink } from "../_lib/product-links";
@@ -130,7 +132,7 @@ export default function AdminProductManager({
     }
 
     try {
-      const result = await setProductPostStatusAction(postId, status);
+      const result = await syncProductPostAvailabilityAction(postId, status);
       if (result.errorMessage) {
         setAutoStatusError(result.errorMessage);
         clearStatusOverride();
@@ -200,11 +202,16 @@ export default function AdminProductManager({
               {status.toUpperCase()}
             </span>
           </div>
-          <ProductPostSlotStatus
-            currentStatus={status}
-            formUrl={formUrl}
-            onStatusDetected={(status) => void syncAutoDetectedStatus(post.id, status)}
-          />
+          {post.manual_over === false && (
+            <ProductPostSlotStatus
+              currentStatus={status}
+              formUrl={formUrl}
+              onStatusDetected={(status) => void syncAutoDetectedStatus(post.id, status)}
+            />
+          )}
+          {status === "over" && post.manual_over === null && (
+            <p className="mt-2 text-xs font-bold text-amber-800">Legacy OVER — admin review required.</p>
+          )}
           </div>
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -223,8 +230,25 @@ export default function AdminProductManager({
           >
             Edit
           </button>
-          {status === "over" && formUrl ? (
-            <span className="rounded-xl bg-slate-200 px-3 py-2 text-xs font-black text-slate-700">OVER</span>
+          {status === "over" && post.manual_over === null ? (
+            <>
+              <StatusButton postId={post.id} status="over" />
+              <button
+                className="rounded-xl border border-emerald-200 px-3 py-2 text-xs font-bold text-emerald-800 transition hover:bg-emerald-50"
+                onClick={async () => {
+                  const result = await releaseLegacyProductPostAction(post.id);
+                  if (result.errorMessage) {
+                    setAutoStatusError(result.errorMessage);
+                    return;
+                  }
+                  setAutoStatusError(null);
+                  router.refresh();
+                }}
+                type="button"
+              >
+                Use automatic status
+              </button>
+            </>
           ) : status === "live" ? (
             <StatusButton postId={post.id} status="over" />
           ) : (

@@ -1,9 +1,9 @@
 import { createPublicSupabaseClient } from "./supabase.ts";
 import {
-  getJayShakthiOrderFormSlots,
   getJayShakthiOrderFormUrl,
-  type OrderFormSlotAvailability,
+  type SlotAvailabilityResponse,
 } from "./order-form-slots.ts";
+import { getCachedOrderFormAvailability } from "./order-form-slot-cache";
 import {
   cleanProductTitle,
   isValidProductName,
@@ -24,11 +24,12 @@ export type ProductPost = {
   rating: number | string | null;
   serial_number: number | null;
   published_at: string | null;
+  manual_over: boolean | null;
   status: "live" | "over";
   created_at: string;
   updated_at: string;
   order_form_url: string | null;
-  order_form_slots: OrderFormSlotAvailability | null;
+  order_form_slots: SlotAvailabilityResponse | null;
 };
 
 export type ProductPostsResult = {
@@ -64,6 +65,7 @@ function missingOptionalProductPostSchema(
     message.includes("published_at") ||
     message.includes("rating") ||
     message.includes("serial_number") ||
+    message.includes("manual_over") ||
     (message.includes("relation") &&
       message.includes("product_posts"))
   );
@@ -93,6 +95,27 @@ async function normalizePost(
     typeof row.less_price === "string"
       ? row.less_price
       : null;
+  const manualOver =
+    row.manual_over === true
+      ? true
+      : row.manual_over === false
+        ? false
+        : row.status === "over"
+          ? null
+          : false;
+  const orderFormUrl = getJayShakthiOrderFormUrl(description);
+  const isLegacyClosure = row.status === "over" && row.manual_over == null;
+  let orderFormSlots: SlotAvailabilityResponse | null = null;
+  if (options.includeOrderFormSlots && !manualOver && !isLegacyClosure && orderFormUrl) {
+    try {
+      orderFormSlots = await getCachedOrderFormAvailability(
+        orderFormUrl,
+        String(row.id),
+      );
+    } catch (error) {
+      console.error("Unable to load cached order-form availability.", error);
+    }
+  }
 
   return {
     id: String(row.id),
@@ -131,8 +154,10 @@ async function normalizePost(
         ? row.published_at
         : null,
 
+    manual_over: manualOver,
+
     status:
-      row.status === "over"
+      manualOver || row.status === "over"
         ? "over"
         : "live",
 
@@ -140,11 +165,9 @@ async function normalizePost(
 
     updated_at: String(row.updated_at),
 
-    order_form_url: getJayShakthiOrderFormUrl(description),
+    order_form_url: orderFormUrl,
 
-    order_form_slots: options.includeOrderFormSlots
-      ? await getJayShakthiOrderFormSlots(description)
-      : null,
+    order_form_slots: orderFormSlots,
   };
 }
 

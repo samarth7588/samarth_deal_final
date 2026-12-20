@@ -6,10 +6,11 @@ import { tokenizeDescription } from "../../_lib/description-links";
 import { extractDealInformation } from "../../_lib/deal-detail";
 import { formatDate, formatPrice } from "../../_lib/formatters";
 import { getPublishedProductPost } from "../../_lib/product-posts";
+import { effectiveProductPostStatus } from "../../_lib/product-post-status";
 import { firstProductOrderLink, isAmazonPlatform } from "../../_lib/product-links";
 import { numericPrice } from "../../_lib/pricing";
-import { getOrderFormPostStatus } from "../../_lib/order-form-slots";
 import { whatsappGroupLink } from "../../_lib/whatsapp-group-link";
+import SlotAvailabilityDetails from "../../_components/slot-availability-details";
 
 export const dynamic = "force-dynamic";
 
@@ -28,7 +29,23 @@ export default async function ProductPostPage({ params }: { params: Promise<{ id
 
   const orderPrice = numericPrice(post.order_price);
   const lessPrice = numericPrice(post.less_price);
-  const isLive = (getOrderFormPostStatus(post.order_form_slots) ?? post.status) === "live";
+  const detectedStatus =
+    post.order_form_slots?.status === "live" || post.order_form_slots?.status === "over"
+      ? post.order_form_slots.status
+      : null;
+  const resolvedStatus = effectiveProductPostStatus(
+    post.status,
+    post.manual_over,
+    detectedStatus,
+  );
+  const isLegacyClosure = post.status === "over" && post.manual_over === null;
+  const isUnknown = !post.manual_over && !isLegacyClosure && Boolean(post.order_form_url) && !detectedStatus;
+  const isStale = !post.manual_over && post.order_form_slots?.freshness === "stale";
+  const statusLabel = isUnknown
+    ? "UNKNOWN"
+    : isStale
+      ? `STALE ${resolvedStatus.toUpperCase()}`
+      : resolvedStatus.toUpperCase();
   const dealInformation = extractDealInformation(post.description);
   const productLink = firstProductOrderLink(post.description);
   const platformName = post.platform?.trim() || productLink?.platform || "Platform not specified";
@@ -55,7 +72,7 @@ export default async function ProductPostPage({ params }: { params: Promise<{ id
             <img alt="Product image" className="max-h-[32rem] w-full object-contain" decoding="async" src={post.image_url} />
             <div className="absolute left-5 top-5 flex flex-wrap gap-2">
               <span className="rounded-full bg-white/95 px-3 py-1.5 text-[10px] font-black text-slate-800">#{post.serial_number ?? "—"}</span>
-              <span className={`rounded-full px-3 py-1.5 text-[10px] font-black tracking-[0.13em] ${isLive ? "bg-emerald-500 text-white" : "bg-slate-800 text-white"}`}>{isLive ? "LIVE" : "OVER"}</span>
+              <span className={`rounded-full px-3 py-1.5 text-[10px] font-black tracking-[0.13em] ${resolvedStatus === "live" && !isUnknown ? "bg-emerald-500 text-white" : isUnknown ? "bg-amber-100 text-amber-900" : "bg-slate-800 text-white"}`}>{statusLabel}</span>
               {!isAmazon && (
                 <span className="rounded-full bg-white/95 px-3 py-1.5 text-[10px] font-black text-slate-800">{platformName}</span>
               )}
@@ -70,6 +87,14 @@ export default async function ProductPostPage({ params }: { params: Promise<{ id
                   🔥
                 </a>
               )}
+            </div>
+            <div className="absolute bottom-4 left-4 right-4 rounded-xl bg-white/95 p-3 sm:bottom-5 sm:left-5 sm:right-auto sm:min-w-64">
+              <SlotAvailabilityDetails
+                availability={post.manual_over ? null : post.order_form_slots}
+                unavailable={!post.manual_over && Boolean(post.order_form_url) && !post.order_form_slots}
+              />
+              {post.manual_over && <p className="text-xs font-medium text-slate-600">Availability checks are disabled for this manually closed deal.</p>}
+              {isLegacyClosure && <p className="text-xs font-bold text-amber-800">Legacy OVER — admin review required.</p>}
             </div>
           </div>
           <div className="min-w-0 p-4 sm:p-10">

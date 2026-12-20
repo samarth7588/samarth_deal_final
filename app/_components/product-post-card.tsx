@@ -7,21 +7,40 @@ import type { ProductPost } from "../_lib/product-posts";
 import { formatDate, formatPrice } from "../_lib/formatters";
 import { numericPrice } from "../_lib/pricing";
 import { firstProductOrderLink, isAmazonPlatform } from "../_lib/product-links";
+import type { SlotAvailabilityFreshness, SlotAvailabilityResponse } from "../_lib/order-form-slots";
 import ProductPostSlotStatus from "./product-post-slot-status";
+import SlotAvailabilityDetails from "./slot-availability-details";
 
 export default function ProductPostCard({
   post,
+  postId,
+  manualOver = false,
+  freshness,
   status = post.status,
+  availability = null,
   onDetectionResult,
+  onAvailabilityResult,
 }: {
   post: ProductPost;
+  postId?: string;
+  manualOver?: boolean | null;
+  freshness?: SlotAvailabilityFreshness;
   status?: ProductPost["status"] | "checking" | "unavailable";
+  availability?: SlotAvailabilityResponse | null;
   onDetectionResult?: (status: "live" | "over" | "checking" | "unavailable") => void;
+  onAvailabilityResult?: (result: SlotAvailabilityResponse) => void;
 }) {
   const orderPrice = numericPrice(post.order_price);
   const lessPrice = numericPrice(post.less_price);
   const isLive = status === "live";
-  const badgeLabel = status === "checking" ? "CHECKING" : status === "unavailable" ? "UNAVAILABLE" : status.toUpperCase();
+  const badgeLabel =
+    freshness === "stale" && (status === "live" || status === "over")
+      ? `STALE ${status.toUpperCase()}`
+      : status === "checking"
+        ? "CHECKING"
+        : status === "unavailable"
+          ? "UNAVAILABLE"
+          : status.toUpperCase();
   const detailUrl = `/products/${post.id}`;
   const productLink = firstProductOrderLink(post.description);
   const [visibilityTarget, setVisibilityTarget] = useState<HTMLElement | null>(null);
@@ -93,8 +112,15 @@ export default function ProductPostCard({
         <ProductPostSlotStatus
           currentStatus={status}
           formUrl={post.order_form_url}
+          manualOver={manualOver}
           observeElement={visibilityTarget}
+          onAvailabilityResult={onAvailabilityResult}
           onDetectionResult={onDetectionResult}
+          postId={postId ?? post.id}
+        />
+        <SlotAvailabilityDetails
+          availability={availability}
+          unavailable={status === "unavailable"}
         />
 
         <div className="mt-auto flex flex-col gap-1.5 pt-2 md:pt-3">

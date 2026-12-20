@@ -6,6 +6,7 @@ import { getAdminSession } from "../../_lib/admin-auth";
 import { removeProductImage } from "../../_lib/product-image-storage";
 import { createSupabaseServerClient } from "../../_lib/supabase-server";
 import { classifySupabaseError, logSupabaseError } from "../../_lib/supabase-error";
+import { manualStatusUpdate } from "../../_lib/product-post-status";
 import {
   nullablePrice,
   parseProductPostMessage,
@@ -148,6 +149,7 @@ export async function createProductPostAction(_previousState: CreateDealState, f
     image_url: values.imageUrl,
     description: values.description,
     status: values.status,
+    manual_over: false,
     product_name: values.productName,
     brand: values.brand,
     platform: values.platform,
@@ -303,7 +305,10 @@ export async function markProductPostOverAction(id: string) {
   if (!id) return { errorMessage: "A product post id is required." };
 
   const supabase = await createSupabaseServerClient();
-  const { error } = await supabase.from("product_posts").update({ status: "over" }).eq("id", id);
+  const { error } = await supabase
+    .from("product_posts")
+    .update(manualStatusUpdate("over"))
+    .eq("id", id);
   if (error) return { errorMessage: "We could not mark this product post as over." };
 
   revalidatePath("/");
@@ -323,7 +328,7 @@ export async function setProductPostStatusAction(
   const supabase = await createSupabaseServerClient();
   const { data: updatedPost, error } = await supabase
     .from("product_posts")
-    .update({ status })
+    .update(manualStatusUpdate(status))
     .eq("id", id)
     .select("id")
     .maybeSingle();
@@ -339,6 +344,80 @@ export async function setProductPostStatusAction(
   revalidatePath("/");
   revalidatePath("/admin");
   revalidatePath("/admin/create-deal");
+  revalidatePath(`/products/${id}`);
+  return { errorMessage: null };
+}
+
+export async function syncProductPostAvailabilityAction(
+  id: string,
+  status: "live" | "over",
+) {
+  const { user, isAuthorized } = await getAdminSession();
+  if (!user || !isAuthorized) {
+    return { errorMessage: "You are not authorized to update product posts." };
+  }
+  if (!id) return { errorMessage: "A product post id is required." };
+
+  const supabase = await createSupabaseServerClient();
+  let { data: updatedPost, error } = await supabase
+    .from("product_posts")
+    .update({ status, manual_over: false })
+    .eq("id", id)
+    .or("manual_over.eq.false,and(manual_over.is.null,status.eq.live)")
+    .select("id")
+    .maybeSingle();
+  if (error && classifySupabaseError(error) === "missing-column") {
+    const compatibleUpdate = await supabase
+      .from("product_posts")
+      .update({ status })
+      .eq("id", id)
+      .select("id")
+      .maybeSingle();
+    updatedPost = compatibleUpdate.data;
+    error = compatibleUpdate.error;
+  }
+  if (error) {
+    logSupabaseError("Unable to sync product availability status.", error);
+    return { errorMessage: "We could not update this product post status." };
+  }
+  if (!updatedPost) {
+    return {
+      errorMessage: "The status was not changed because this product is manually closed or requires legacy admin review.",
+    };
+  }
+
+  revalidatePath("/");
+  revalidatePath("/admin");
+  revalidatePath(`/products/${id}`);
+  return { errorMessage: null };
+}
+
+export async function releaseLegacyProductPostAction(id: string) {
+  const { user, isAuthorized } = await getAdminSession();
+  if (!user || !isAuthorized) {
+    return { errorMessage: "You are not authorized to update product posts." };
+  }
+  if (!id) return { errorMessage: "A product post id is required." };
+
+  const supabase = await createSupabaseServerClient();
+  const { data: updatedPost, error } = await supabase
+    .from("product_posts")
+    .update({ status: "live", manual_over: false })
+    .eq("id", id)
+    .eq("status", "over")
+    .is("manual_over", null)
+    .select("id")
+    .maybeSingle();
+  if (error) {
+    logSupabaseError("Unable to release legacy product closure.", error);
+    return { errorMessage: "We could not release this legacy product. Verify that the availability migration is applied." };
+  }
+  if (!updatedPost) {
+    return { errorMessage: "This product is no longer a legacy closure requiring review." };
+  }
+
+  revalidatePath("/");
+  revalidatePath("/admin");
   revalidatePath(`/products/${id}`);
   return { errorMessage: null };
 }

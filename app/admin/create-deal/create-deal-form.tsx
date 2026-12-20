@@ -4,7 +4,7 @@ import { useActionState, useCallback, useEffect, useRef, useState } from "react"
 
 import {
   getJayShakthiOrderFormUrl,
-  orderFormPostStatusFromResponse,
+  slotAvailabilityFromResponse,
 } from "../../_lib/order-form-slots";
 import { createSupabaseBrowserClient } from "../../_lib/supabase-browser";
 import {
@@ -188,7 +188,7 @@ export default function CreateDealForm({
     const requestId = slotRequestRef.current + 1;
     slotRequestRef.current = requestId;
 
-    if (!formUrl) {
+    if (!formUrl || post?.manual_over) {
       const resetTimer = window.setTimeout(() => {
         if (slotRequestRef.current !== requestId) return;
         setSlotDetectionState("idle");
@@ -203,10 +203,11 @@ export default function CreateDealForm({
 
     async function checkOrderFormSlots() {
       try {
-        const response = await fetch(
-          `/api/product-post-slots?url=${encodeURIComponent(requestedFormUrl)}`,
-          { signal: controller.signal },
-        );
+        const params = new URLSearchParams({ url: requestedFormUrl });
+        if (editingPostId) params.set("productId", editingPostId);
+        const response = await fetch(`/api/product-post-slots?${params}`, {
+          signal: controller.signal,
+        });
         if (!response.ok) {
           if (slotRequestRef.current === requestId) {
             setSlotDetectionState("unavailable");
@@ -214,15 +215,19 @@ export default function CreateDealForm({
           return;
         }
 
-        const status = orderFormPostStatusFromResponse(await response.json());
+        const availability = slotAvailabilityFromResponse(await response.json());
         if (slotRequestRef.current !== requestId) return;
 
-        if (!status) {
+        if (
+          !availability ||
+          availability.status === "unknown" ||
+          availability.freshness !== "fresh"
+        ) {
           setSlotDetectionState("unavailable");
           return;
         }
 
-        setSelectedStatus(status);
+        setSelectedStatus(availability.status);
         slotAutoStatusAppliedRef.current = true;
         setSlotDetectionState("ready");
       } catch {
@@ -243,7 +248,7 @@ export default function CreateDealForm({
       window.clearTimeout(timeoutId);
       controller.abort();
     };
-  }, [description, post?.status]);
+  }, [description, editingPostId, post?.manual_over, post?.status]);
 
   useEffect(() => {
     if (!state.successMessage || isEditing) return;

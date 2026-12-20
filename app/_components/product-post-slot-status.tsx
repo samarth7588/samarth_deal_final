@@ -2,24 +2,49 @@
 
 import { useEffect, useRef } from "react";
 
-import { orderFormPostStatusFromResponse } from "../_lib/order-form-slots";
+import {
+  normalizeJayShakthiOrderFormUrl,
+  slotAvailabilityFromResponse,
+  type SlotAvailabilityResponse,
+} from "../_lib/order-form-slots";
+import { createSlotResponseCache } from "../_lib/slot-response-cache";
+
+const slotResponseCache = createSlotResponseCache();
+
+function loadAvailability(postId: string, normalizedUrl: string) {
+  return async () => {
+    const params = new URLSearchParams({ url: normalizedUrl });
+    if (postId) params.set("productId", postId);
+    const response = await fetch(`/api/product-post-slots?${params}`);
+    if (!response.ok) return null;
+    return slotAvailabilityFromResponse(await response.json());
+  };
+}
 
 export default function ProductPostSlotStatus({
+  postId,
   formUrl,
   currentStatus,
+  manualOver = false,
   observeElement,
   onStatusDetected,
   onDetectionResult,
+  onAvailabilityResult,
 }: {
+  postId?: string;
   formUrl: string | null;
   currentStatus?: "draft" | "live" | "over" | "checking" | "unavailable";
+  manualOver?: boolean | null;
   observeElement?: Element | null;
   onStatusDetected?: (status: "live" | "over") => void;
   onDetectionResult?: (status: "live" | "over" | "checking" | "unavailable") => void;
+  onAvailabilityResult?: (result: SlotAvailabilityResponse) => void;
 }) {
   const onStatusDetectedRef = useRef(onStatusDetected);
   const onDetectionResultRef = useRef(onDetectionResult);
+  const onAvailabilityResultRef = useRef(onAvailabilityResult);
   const currentStatusRef = useRef(currentStatus);
+  const ownObserveElementRef = useRef<HTMLSpanElement>(null);
 
   useEffect(() => {
     onStatusDetectedRef.current = onStatusDetected;
@@ -30,53 +55,74 @@ export default function ProductPostSlotStatus({
   }, [onDetectionResult]);
 
   useEffect(() => {
+    onAvailabilityResultRef.current = onAvailabilityResult;
+  }, [onAvailabilityResult]);
+
+  useEffect(() => {
     currentStatusRef.current = currentStatus;
   }, [currentStatus]);
 
   useEffect(() => {
-    if (!formUrl) return;
+    const activeFormUrl = formUrl ?? "";
+    if (!activeFormUrl || manualOver) return;
     if (observeElement === null) return;
 
-    const requestedFormUrl = formUrl;
-    const controller = new AbortController();
+    const target = observeElement ?? ownObserveElementRef.current;
+    if (!target) return;
+    const validatedUrl = normalizeJayShakthiOrderFormUrl(activeFormUrl);
+    if (!validatedUrl) return;
+    const normalizedUrl: string = validatedUrl;
     let observer: IntersectionObserver | null = null;
     let started = false;
+    let active = true;
 
     function markUnavailable() {
       onDetectionResultRef.current?.("unavailable");
     }
 
-    async function loadSlots() {
-      if (started) return;
-      started = true;
-      onDetectionResultRef.current?.("checking");
-      try {
-        const response = await fetch(
-          `/api/product-post-slots?url=${encodeURIComponent(requestedFormUrl)}`,
-          { signal: controller.signal },
+    function applyAvailability(result: SlotAvailabilityResponse | null) {
+      if (!active) return;
+      if (!result) {
+        markUnavailable();
+        return;
+      }
+      if (result.status === "unknown") {
+        onAvailabilityResultRef.current?.(result);
+        onDetectionResultRef.current?.(
+          result.freshness === "checking" ? "checking" : "unavailable",
         );
+        return;
+      }
 
-        if (!response.ok) {
-          markUnavailable();
-          return;
-        }
-
-        const detectedStatus = orderFormPostStatusFromResponse(await response.json());
-        if (!detectedStatus) {
-          markUnavailable();
-          return;
-        }
-
-        onDetectionResultRef.current?.(detectedStatus);
-        if (detectedStatus !== currentStatusRef.current) {
-          onStatusDetectedRef.current?.(detectedStatus);
-        }
-      } catch {
-        if (!controller.signal.aborted) markUnavailable();
+      onAvailabilityResultRef.current?.(result);
+      if (
+        result.freshness === "fresh" &&
+        result.status !== currentStatusRef.current
+      ) {
+        onStatusDetectedRef.current?.(result.status);
       }
     }
 
-    if (observeElement && "IntersectionObserver" in window) {
+    async function loadSlots() {
+      if (started) return;
+      started = true;
+      const cached = slotResponseCache.peek(normalizedUrl);
+      if (cached) {
+        applyAvailability(cached);
+      } else if (slotResponseCache.has(normalizedUrl)) {
+        markUnavailable();
+      } else {
+        onDetectionResultRef.current?.("checking");
+      }
+
+      await slotResponseCache.get(
+        normalizedUrl,
+        loadAvailability(postId ?? "", normalizedUrl),
+        applyAvailability,
+      );
+    }
+
+    if ("IntersectionObserver" in window) {
       observer = new IntersectionObserver(
         ([entry]) => {
           if (!entry.isIntersecting) return;
@@ -85,16 +131,16 @@ export default function ProductPostSlotStatus({
         },
         { rootMargin: "150px" },
       );
-      observer.observe(observeElement);
+      observer.observe(target);
     } else {
       void loadSlots();
     }
 
     return () => {
+      active = false;
       observer?.disconnect();
-      controller.abort();
     };
-  }, [formUrl, observeElement]);
+  }, [formUrl, manualOver, observeElement, postId]);
 
-  return null;
+  return <span aria-hidden="true" className="block h-px w-full" ref={ownObserveElementRef} />;
 }
