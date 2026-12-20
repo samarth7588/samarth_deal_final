@@ -61,6 +61,9 @@ export default function Header({
             placeholder="Search deals, prices or products..."
           />
         </label>
+        <p className="mt-2 text-xs text-slate-600 sm:text-sm">
+          If a slot shows as unavailable, refresh the page to check its availability again.
+        </p>
       </div>
     </header>
   );

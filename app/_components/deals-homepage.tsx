@@ -1,15 +1,15 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import type { ProductPost } from "../_lib/product-posts";
-import { createSupabaseBrowserClient } from "../_lib/supabase-browser";
 import ProductPostCard from "./product-post-card";
 import Header from "./header";
 
 interface DealsHomepageProps {
   posts: ProductPost[];
+  hasMore: boolean;
   errorMessage: string | null;
 }
 
@@ -18,85 +18,227 @@ type VisibleProductPost = {
   status: ProductPost["status"] | "checking";
 };
 
-export default function DealsHomepage({ posts, errorMessage }: DealsHomepageProps) {
+type ProductPostPageResponse = {
+  posts: ProductPost[];
+  hasMore: boolean;
+  nextOffset: number;
+};
+
+export default function DealsHomepage({
+  posts: initialPosts,
+  hasMore: initialHasMore,
+  errorMessage: initialErrorMessage,
+}: DealsHomepageProps) {
   const router = useRouter();
   const [query, setQuery] = useState("");
+  const [posts, setPosts] = useState(initialPosts);
+  const [hasMore, setHasMore] = useState(initialHasMore);
+  const [nextOffset, setNextOffset] = useState(initialPosts.length);
+  const [resultsQuery, setResultsQuery] = useState("");
+  const [isSearching, setIsSearching] = useState(false);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const [searchAttempt, setSearchAttempt] = useState(0);
+  const [productError, setProductError] = useState(initialErrorMessage);
   const [isHowItWorksOpen, setIsHowItWorksOpen] = useState(false);
   const [isRefundTimeOpen, setIsRefundTimeOpen] = useState(false);
   const [detectedStatuses, setDetectedStatuses] = useState<
     Record<
       string,
-      { formUrl: string; status: ProductPost["status"] | "unavailable" }
+      { formUrl: string; status: ProductPost["status"] | "checking" | "unavailable" }
     >
   >({});
   const closeDialogRef = useRef<HTMLButtonElement>(null);
+  const loadMoreRef = useRef<HTMLDivElement>(null);
+  const requestSequenceRef = useRef(0);
+  const loadingMoreRef = useRef(false);
   const normalizedQuery = query.trim().toLowerCase();
-  const visiblePosts = posts
-    .map((post): VisibleProductPost => {
-      const detectedStatus = detectedStatuses[post.id]?.formUrl === post.order_form_url
-        ? detectedStatuses[post.id].status
-        : "checking";
-      return {
-        post,
-        status: post.order_form_url
-          ? detectedStatus === "unavailable" ? "over" : detectedStatus
+  const previousInitialPostsRef = useRef(initialPosts);
+  const visiblePosts: VisibleProductPost[] = posts.map((post) => {
+    const detectedStatus = detectedStatuses[post.id]?.formUrl === post.order_form_url
+      ? detectedStatuses[post.id].status
+      : null;
+    return {
+      post,
+      status:
+        post.order_form_url &&
+        detectedStatus &&
+        detectedStatus !== "unavailable"
+          ? detectedStatus
           : post.status,
-      };
-    })
-    .filter(({ post }) => {
-      const searchableContent = [
-        post.platform,
-        post.description,
-        post.order_price,
-        post.less_price,
-      ]
-        .join(" ")
-        .toLowerCase();
+    };
+  });
+  const livePosts = visiblePosts.filter(({ post, status }) =>
+    status === "checking" ? post.status === "live" : status === "live",
+  );
+  const overPosts = visiblePosts.filter(({ post, status }) =>
+    status === "checking" ? post.status === "over" : status === "over",
+  );
 
-      return !normalizedQuery || searchableContent.includes(normalizedQuery);
-    });
-  const livePosts = visiblePosts.filter(({ status }) => status === "live");
-  const overPosts = visiblePosts.filter(({ status }) => status === "over");
-  const checkingPosts = visiblePosts.filter(({ status }) => status === "checking");
+  const renderProductCard = ({ post, status }: VisibleProductPost) => (
+    <ProductPostCard
+      key={post.id}
+      onDetectionResult={(detectedStatus) =>
+        setDetectedStatuses((current) => {
+          const formUrl = post.order_form_url;
+          if (!formUrl) return current;
+          const previous = current[post.id];
+          if (previous?.formUrl === formUrl && previous.status === detectedStatus) {
+            return current;
+          }
+          return { ...current, [post.id]: { formUrl, status: detectedStatus } };
+        })
+      }
+      post={post}
+      status={status}
+    />
+  );
 
-  function renderProductSection(
-    title: string,
-    id: string,
-    products: typeof visiblePosts,
-    headingClass: string,
-  ) {
-    if (products.length === 0) return null;
+  useEffect(() => {
+    if (previousInitialPostsRef.current === initialPosts) return;
+    previousInitialPostsRef.current = initialPosts;
+    if (normalizedQuery) return;
 
-    return (
-      <section aria-labelledby={id}>
-        <div className="mb-3 flex items-center justify-between gap-3">
-          <h2 className={`text-xl font-black sm:text-2xl ${headingClass}`} id={id}>{title}</h2>
-          <p className="text-xs font-medium text-slate-600 sm:text-sm">{products.length} {products.length === 1 ? "deal" : "deals"}</p>
-        </div>
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 lg:gap-4">
-          {products.map(({ post, status }) => (
-            <ProductPostCard
-              key={post.id}
-              onDetectionResult={(detectedStatus) =>
-                setDetectedStatuses((current) => {
-                  if (detectedStatus === "checking") return current;
-                  const formUrl = post.order_form_url;
-                  if (!formUrl) return current;
-                  const previous = current[post.id];
-                  if (previous?.formUrl === formUrl && previous.status === detectedStatus) {
-                    return current;
-                  }
-                  return { ...current, [post.id]: { formUrl, status: detectedStatus } };
-                })
-              }
-              post={post}
-              status={status}
-            />
-          ))}
-        </div>
-      </section>
-    );
+    const timer = window.setTimeout(() => {
+      setPosts(initialPosts);
+      setHasMore(initialHasMore);
+      setNextOffset(initialPosts.length);
+      setProductError(initialErrorMessage);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [initialErrorMessage, initialHasMore, initialPosts, normalizedQuery]);
+
+  useEffect(() => {
+    if (!normalizedQuery) return;
+    const requestId = ++requestSequenceRef.current;
+    const controller = new AbortController();
+
+    const timer = window.setTimeout(async () => {
+      try {
+        const params = new URLSearchParams({ q: normalizedQuery });
+        const response = await fetch(`/api/product-posts?${params}`, {
+          signal: controller.signal,
+        });
+        const result = await response.json();
+        if (!response.ok) {
+          throw new Error(
+            typeof result.error === "string"
+              ? result.error
+              : "We could not search products right now.",
+          );
+        }
+
+        if (requestId !== requestSequenceRef.current) return;
+        const page = result as ProductPostPageResponse;
+        setPosts(page.posts);
+        setHasMore(page.hasMore);
+        setNextOffset(page.nextOffset);
+        setResultsQuery(normalizedQuery);
+      } catch (error) {
+        if (!controller.signal.aborted && requestId === requestSequenceRef.current) {
+          setProductError(
+            error instanceof Error
+              ? error.message
+              : "We could not search products right now.",
+          );
+        }
+      } finally {
+        if (requestId === requestSequenceRef.current) setIsSearching(false);
+      }
+    }, 300);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [normalizedQuery, searchAttempt]);
+
+  function handleSearchChange(nextQuery: string) {
+    const nextNormalizedQuery = nextQuery.trim().toLowerCase();
+    setQuery(nextQuery);
+    if (nextNormalizedQuery === normalizedQuery) return;
+
+    requestSequenceRef.current += 1;
+    loadingMoreRef.current = false;
+    setIsLoadingMore(false);
+    setProductError(null);
+    setResultsQuery("");
+
+    if (!nextNormalizedQuery) {
+      setPosts(initialPosts);
+      setHasMore(initialHasMore);
+      setNextOffset(initialPosts.length);
+      setIsSearching(false);
+      return;
+    }
+
+    setPosts([]);
+    setHasMore(false);
+    setNextOffset(0);
+    setIsSearching(true);
   }
+
+  const loadMoreProducts = useCallback(async () => {
+    if (
+      !hasMore ||
+      isSearching ||
+      loadingMoreRef.current ||
+      resultsQuery !== normalizedQuery
+    ) {
+      return;
+    }
+
+    loadingMoreRef.current = true;
+    const requestId = requestSequenceRef.current;
+    setIsLoadingMore(true);
+    setProductError(null);
+
+    try {
+      const params = new URLSearchParams({ offset: String(nextOffset) });
+      if (normalizedQuery) params.set("q", normalizedQuery);
+      const response = await fetch(`/api/product-posts?${params}`);
+      const result = await response.json();
+      if (!response.ok) {
+        throw new Error(
+          typeof result.error === "string"
+            ? result.error
+            : "We could not load more products right now.",
+        );
+      }
+
+      if (requestId !== requestSequenceRef.current) return;
+      const page = result as ProductPostPageResponse;
+      setPosts((current) => {
+        const existingIds = new Set(current.map((post) => post.id));
+        return [...current, ...page.posts.filter((post) => !existingIds.has(post.id))];
+      });
+      setHasMore(page.hasMore);
+      setNextOffset(page.nextOffset);
+    } catch (error) {
+      if (requestId === requestSequenceRef.current) {
+        setProductError(
+          error instanceof Error
+            ? error.message
+            : "We could not load more products right now.",
+        );
+      }
+    } finally {
+      loadingMoreRef.current = false;
+      if (requestId === requestSequenceRef.current) setIsLoadingMore(false);
+    }
+  }, [hasMore, isSearching, nextOffset, normalizedQuery, resultsQuery]);
+
+  useEffect(() => {
+    const target = loadMoreRef.current;
+    if (!target || !hasMore || isSearching || productError) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) void loadMoreProducts();
+      },
+      { rootMargin: "200px" },
+    );
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [hasMore, isSearching, loadMoreProducts, productError]);
 
   useEffect(() => {
     if (!isHowItWorksOpen && !isRefundTimeOpen) return;
@@ -117,59 +259,76 @@ export default function DealsHomepage({ posts, errorMessage }: DealsHomepageProp
     };
   }, [isHowItWorksOpen, isRefundTimeOpen]);
 
-  useEffect(() => {
-    const refreshTimer = window.setInterval(() => router.refresh(), 30_000);
-    return () => window.clearInterval(refreshTimer);
-  }, [router]);
-
-  useEffect(() => {
-    let supabase: ReturnType<typeof createSupabaseBrowserClient>;
-    try {
-      supabase = createSupabaseBrowserClient();
-    } catch (error) {
-      console.error("Unable to initialize live product updates.", error);
-      return;
-    }
-
-    const channel = supabase
-      .channel("public-product-post-updates")
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "product_posts" },
-        () => router.refresh(),
-      )
-      .subscribe((status, error) => {
-        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-          console.error("Live product updates are unavailable.", error ?? status);
-        }
-      });
-
-    return () => {
-      void supabase.removeChannel(channel);
-    };
-  }, [router]);
-
   return (
     <div id="top" className="min-h-screen bg-[#f7f8fa] text-slate-950">
       <Header
         onHowItWorks={() => setIsHowItWorksOpen(true)}
         onRefundTime={() => setIsRefundTimeOpen(true)}
         searchValue={query}
-        onSearchChange={setQuery}
+        onSearchChange={handleSearchChange}
       />
       <main id="live-deals" className="mx-auto max-w-7xl px-4 py-4 sm:px-6 sm:py-6 lg:px-8">
-        {errorMessage ? (
+        {productError && visiblePosts.length === 0 && !isSearching ? (
           <div className="mt-5 rounded-2xl border border-amber-200 bg-amber-50 px-6 py-8 text-center sm:px-10">
             <h3 className="text-lg font-bold text-slate-950">Unable to load deals</h3>
-            <p className="mx-auto mt-2 max-w-sm text-sm leading-6 text-slate-600">{errorMessage}</p>
+            <p className="mx-auto mt-2 max-w-sm text-sm leading-6 text-slate-600">{productError}</p>
+            <button
+              className="mt-4 text-sm font-bold text-slate-950 underline decoration-slate-300 underline-offset-4"
+              onClick={() => {
+                if (normalizedQuery) {
+                  setSearchAttempt((attempt) => attempt + 1);
+                } else {
+                  router.refresh();
+                }
+              }}
+              type="button"
+            >
+              Try again
+            </button>
           </div>
+        ) : productError && visiblePosts.length > 0 ? (
+          <p className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900" role="alert">
+            {productError}
+          </p>
+        ) : null}
+        {isSearching && visiblePosts.length === 0 ? (
+          <p aria-live="polite" className="mt-8 text-center text-sm font-semibold text-slate-600">
+            Searching products...
+          </p>
         ) : visiblePosts.length > 0 ? (
-          <div className="space-y-8">
-            {renderProductSection("CHECKING SLOTS", "checking-slots-heading", checkingPosts, "text-amber-900")}
-            {renderProductSection("LIVE DEALS", "live-deals-heading", livePosts, "tracking-tight text-slate-950")}
-            {renderProductSection("OVER DEALS", "over-deals-heading", overPosts, "tracking-tight text-slate-700")}
-          </div>
-        ) : (
+          <>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 lg:gap-4">
+              {livePosts.length > 0 && (
+                <h2 className="col-span-full mb-1 text-xl font-black tracking-tight text-slate-950 sm:text-2xl" id="live-deals-heading">
+                  LIVE DEALS
+                </h2>
+              )}
+              {livePosts.map(renderProductCard)}
+              {overPosts.length > 0 && (
+                <h2 className="col-span-full mb-1 mt-5 text-xl font-black tracking-tight text-slate-700 sm:text-2xl" id="over-deals-heading">
+                  OVER DEALS
+                </h2>
+              )}
+              {overPosts.map(renderProductCard)}
+            </div>
+            {hasMore && (
+              <div className="mt-6 flex min-h-12 flex-col items-center justify-center gap-2" ref={loadMoreRef}>
+                {isLoadingMore ? (
+                  <p aria-live="polite" className="text-sm font-semibold text-slate-600">Loading more products...</p>
+                ) : (
+                  <button
+                    className="rounded-full border border-slate-300 bg-white px-5 py-2.5 text-sm font-bold text-slate-700 transition hover:border-slate-500 hover:bg-slate-50"
+                    disabled={isLoadingMore}
+                    onClick={() => void loadMoreProducts()}
+                    type="button"
+                  >
+                    {productError ? "Retry loading products" : "Load more products"}
+                  </button>
+                )}
+              </div>
+            )}
+          </>
+        ) : productError ? null : (
           <div className="mt-5 rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-10 text-center sm:px-10">
             <h3 className="text-lg font-bold text-slate-950">No deals found</h3>
             <p className="mx-auto mt-2 max-w-sm text-sm leading-6 text-slate-600">

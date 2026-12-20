@@ -1,12 +1,13 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
 
 import type { ProductPost } from "../_lib/product-posts";
 import { formatDate, formatPrice } from "../_lib/formatters";
 import { numericPrice } from "../_lib/pricing";
 import { firstProductOrderLink, isAmazonPlatform } from "../_lib/product-links";
-import ProductPostSlotCount from "./product-post-slot-count";
+import ProductPostSlotStatus from "./product-post-slot-status";
 
 export default function ProductPostCard({
   post,
@@ -23,13 +24,13 @@ export default function ProductPostCard({
   const badgeLabel = status === "checking" ? "CHECKING" : status === "unavailable" ? "UNAVAILABLE" : status.toUpperCase();
   const detailUrl = `/products/${post.id}`;
   const productLink = firstProductOrderLink(post.description);
+  const [visibilityTarget, setVisibilityTarget] = useState<HTMLElement | null>(null);
   const platformName = post.platform?.trim() || productLink?.platform || "Platform not specified";
   const isAmazon =
     isAmazonPlatform(platformName) || isAmazonPlatform(productLink?.platform);
-  const hasRatingKeyword = /rating|regular rating|rating deal/i.test(post.description);
 
   return (
-    <article className="group flex min-h-[132px] flex-row overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm transition duration-300 hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-lg hover:shadow-slate-900/10 md:min-h-0 md:flex-col">
+    <article ref={setVisibilityTarget} className="group flex min-h-[132px] flex-row overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm transition duration-300 hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-lg hover:shadow-slate-900/10 md:min-h-0 md:flex-col">
       <div className="relative flex w-[38%] shrink-0 items-center justify-center overflow-hidden bg-gradient-to-br from-slate-100 via-[#f8f7fb] to-[#eef5f5] p-1.5 sm:p-2 md:aspect-[4/3] md:w-auto md:p-3">
         <Link
           aria-label={`View product ${post.serial_number ?? ""}`.trim()}
@@ -39,6 +40,8 @@ export default function ProductPostCard({
           <img
             alt="Product deal"
             className="h-full w-full object-contain transition duration-500 group-hover/image:scale-105"
+            decoding="async"
+            loading="lazy"
             src={post.image_url}
           />
         </Link>
@@ -85,21 +88,14 @@ export default function ProductPostCard({
               Less {formatPrice(lessPrice)}
             </span>
           )}
-          {hasRatingKeyword && (
-            <span className="rounded-full bg-amber-100 px-2 py-1 text-[10px] font-black uppercase tracking-[0.08em] text-amber-700">
-              ⭐ RATING
-            </span>
-          )}
         </div>
 
-        <div className="mt-2 min-h-5">
-          <ProductPostSlotCount
-            className="mt-0 md:mt-0"
-            currentStatus={status}
-            formUrl={post.order_form_url}
-            onDetectionResult={onDetectionResult}
-          />
-        </div>
+        <ProductPostSlotStatus
+          currentStatus={status}
+          formUrl={post.order_form_url}
+          observeElement={visibilityTarget}
+          onDetectionResult={onDetectionResult}
+        />
 
         <div className="mt-auto flex flex-col gap-1.5 pt-2 md:pt-3">
           <p className="text-[10px] font-medium uppercase tracking-[0.12em] text-slate-500 md:text-[11px]">

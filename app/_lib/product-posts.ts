@@ -11,7 +11,6 @@ import {
   parseProductPostMessage,
 } from "./product-post-parser.ts";
 import { firstProductOrderLink } from "./product-links.ts";
-import { assignMissingProductSerialNumbers } from "./product-serial.ts";
 
 export type ProductPost = {
   id: string;
@@ -34,8 +33,11 @@ export type ProductPost = {
 
 export type ProductPostsResult = {
   posts: ProductPost[];
+  hasMore: boolean;
   errorMessage: string | null;
 };
+
+export const publishedProductPostsPageSize = 12;
 
 const baseSelect =
   "id, image_url, description, status, created_at, updated_at";
@@ -171,46 +173,44 @@ function validRating(value: unknown) {
     : null;
 }
 
-export async function getPublishedProductPosts(): Promise<ProductPostsResult> {
+export async function getPublishedProductPosts(
+  offset = 0,
+  search = "",
+): Promise<ProductPostsResult> {
   try {
     const supabase =
       createPublicSupabaseClient();
 
-    const primary = await supabase
-      .from("product_posts")
-      .select(metadataSelect)
-      .in("status", ["live", "over"])
-      .order("created_at", {
-        ascending: false,
-      });
+    const queryPage = (columns: string) => {
+      let query = supabase
+        .from("product_posts")
+        .select(columns)
+        .in("status", ["live", "over"])
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: false });
 
-    let rows: unknown[] =
-      (primary.data ?? []) as unknown[];
+      if (search && columns.includes("platform")) {
+        const pattern = `"%${search.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}%"`;
+        query = query.or(`description.ilike.${pattern},platform.ilike.${pattern}`);
+      } else if (search) {
+        query = query.ilike("description", `%${search}%`);
+      }
+      return query.range(offset, offset + publishedProductPostsPageSize);
+    };
 
-    let error =
-      primary.error as SupabaseQueryError;
+    const primary = await queryPage(metadataSelect);
+    let rows: unknown[] = (primary.data ?? []) as unknown[];
+    let error = primary.error as SupabaseQueryError;
 
     if (
       error &&
       missingOptionalProductPostSchema(error)
     ) {
-      const fallbackWithSerial = await supabase
-        .from("product_posts")
-        .select(baseSelectWithSerial)
-        .in("status", ["live", "over"])
-        .order("created_at", {
-          ascending: false,
-        });
+      const fallbackWithSerial = await queryPage(baseSelectWithSerial);
       rows = (fallbackWithSerial.data ?? []) as unknown[];
       error = fallbackWithSerial.error as SupabaseQueryError;
       if (error && missingOptionalProductPostSchema(error)) {
-        const legacyFallback = await supabase
-          .from("product_posts")
-          .select(baseSelect)
-          .in("status", ["live", "over"])
-          .order("created_at", {
-            ascending: false,
-          });
+        const legacyFallback = await queryPage(baseSelect);
         rows = (legacyFallback.data ?? []) as unknown[];
         error = legacyFallback.error as SupabaseQueryError;
       }
@@ -219,12 +219,14 @@ export async function getPublishedProductPosts(): Promise<ProductPostsResult> {
     if (error) {
       return {
         posts: [],
+        hasMore: false,
         errorMessage: "We could not load live deals right now. Please try again shortly.",
       };
     }
 
+    const hasMore = rows.length > publishedProductPostsPageSize;
     const posts = await Promise.all(
-      rows.map((row) =>
+      rows.slice(0, publishedProductPostsPageSize).map((row) =>
         normalizePost(
           row as Record<string, unknown>,
         ),
@@ -232,13 +234,15 @@ export async function getPublishedProductPosts(): Promise<ProductPostsResult> {
     );
 
     return {
-      posts: assignMissingProductSerialNumbers(posts),
+      posts,
+      hasMore,
       errorMessage: null,
     };
   } catch (error) {
     console.error("Unable to load live product posts.", error);
     return {
       posts: [],
+      hasMore: false,
       errorMessage: "We could not load live deals right now. Please try again shortly.",
     };
   }

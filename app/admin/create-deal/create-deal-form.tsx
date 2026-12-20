@@ -3,9 +3,8 @@
 import { useActionState, useCallback, useEffect, useRef, useState } from "react";
 
 import {
-  getOrderFormPostStatus,
   getJayShakthiOrderFormUrl,
-  type OrderFormSlotAvailability,
+  orderFormPostStatusFromResponse,
 } from "../../_lib/order-form-slots";
 import { createSupabaseBrowserClient } from "../../_lib/supabase-browser";
 import {
@@ -16,12 +15,13 @@ import type { AdminProductPost } from "../../_lib/admin-product-posts";
 import { productOrderLinksInDescription } from "../../_lib/product-links";
 import { formatPrice } from "../../_lib/formatters";
 import { numericPrice } from "../../_lib/pricing";
-import ProductPostSlotCount from "../../_components/product-post-slot-count";
 import { createProductPostAction, updateProductPostAction } from "./product-post-actions";
 import { initialCreateDealState, normalizeCreateDealState } from "./state";
 
 const acceptedTypes = ["image/jpeg", "image/png", "image/webp"];
 const maxImageSize = 5 * 1024 * 1024;
+const maxImageDimension = 1600;
+const imageQuality = 0.78;
 const emptyMetadata: ProductPostMetadata = {
   productName: "",
   brand: "",
@@ -30,6 +30,49 @@ const emptyMetadata: ProductPostMetadata = {
   lessPrice: "",
   rating: "",
 };
+
+async function compressProductImage(file: File) {
+  const bitmap = await createImageBitmap(file);
+  try {
+    const scale = Math.min(1, maxImageDimension / Math.max(bitmap.width, bitmap.height));
+    const width = Math.max(1, Math.round(bitmap.width * scale));
+    const height = Math.max(1, Math.round(bitmap.height * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Image compression is unavailable in this browser.");
+    context.drawImage(bitmap, 0, 0, width, height);
+
+    let blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, "image/webp", imageQuality),
+    );
+    if (!blob) {
+      throw new Error("The selected image could not be compressed.");
+    }
+
+    if (blob.type !== "image/webp" && file.type === "image/jpeg") {
+      const jpegFallback = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob(resolve, "image/jpeg", imageQuality),
+      );
+      if (jpegFallback) blob = jpegFallback;
+    }
+
+    if (!["image/webp", "image/jpeg", "image/png"].includes(blob.type)) {
+      throw new Error("The selected image could not be compressed.");
+    }
+
+    const baseName = file.name.replace(/\.[^.]+$/, "");
+    const extension = blob.type === "image/webp" ? "webp" : blob.type === "image/jpeg" ? "jpg" : "png";
+    return new File([blob], `${baseName}.${extension}`, {
+      type: blob.type,
+      lastModified: file.lastModified,
+    });
+  } finally {
+    bitmap.close();
+  }
+}
 
 function DuplicateProductCard({
   post,
@@ -62,7 +105,6 @@ function DuplicateProductCard({
         </a>
       </div>
       <a className="mt-3 block break-all text-xs font-medium text-slate-600 underline underline-offset-2" href={url} rel="noopener noreferrer" target="_blank">{url}</a>
-      <ProductPostSlotCount className="mt-2" formUrl={getJayShakthiOrderFormUrl(post.description)} />
     </aside>
   );
 }
@@ -100,6 +142,7 @@ export default function CreateDealForm({
   const formRef = useRef<HTMLFormElement>(null);
   const captionRef = useRef<HTMLTextAreaElement>(null);
   const publishButtonRef = useRef<HTMLButtonElement>(null);
+  const previewObjectUrlRef = useRef<string | null>(null);
   const slotRequestRef = useRef(0);
   const slotAutoStatusAppliedRef = useRef(false);
   const safeState = normalizeCreateDealState(state);
@@ -116,6 +159,12 @@ export default function CreateDealForm({
       });
     })[0] ?? null;
 
+  useEffect(() => () => {
+    if (previewObjectUrlRef.current) {
+      URL.revokeObjectURL(previewObjectUrlRef.current);
+    }
+  }, []);
+
   const resetFormState = useCallback(() => {
     formRef.current?.reset();
     setDescription("");
@@ -123,6 +172,10 @@ export default function CreateDealForm({
     setSelectedStatus("live");
     setImageUrl("");
     setPreviewUrl(null);
+    if (previewObjectUrlRef.current) {
+      URL.revokeObjectURL(previewObjectUrlRef.current);
+      previewObjectUrlRef.current = null;
+    }
     setUploadState("idle");
     setSlotDetectionState("idle");
     slotAutoStatusAppliedRef.current = false;
@@ -161,13 +214,10 @@ export default function CreateDealForm({
           return;
         }
 
-        const result = (await response.json()) as {
-          slots: OrderFormSlotAvailability | null;
-        };
+        const status = orderFormPostStatusFromResponse(await response.json());
         if (slotRequestRef.current !== requestId) return;
 
-        const status = getOrderFormPostStatus(result.slots);
-        if (!status || !result.slots) {
+        if (!status) {
           setSlotDetectionState("unavailable");
           return;
         }
@@ -226,7 +276,6 @@ export default function CreateDealForm({
       return;
     }
 
-    setPreviewUrl(URL.createObjectURL(file));
     if (!storageBucket) {
       setUploadState("missing-config");
       setClientError("Image upload is unavailable until NEXT_PUBLIC_SUPABASE_STORAGE_BUCKET is configured.");
@@ -252,8 +301,22 @@ export default function CreateDealForm({
     }
 
     setUploadState("uploading");
-    const path = `admin-products/${crypto.randomUUID()}-${file.name.replace(/[^a-zA-Z0-9._-]/g, "-")}`;
-    const { error } = await supabase.storage.from(storageBucket).upload(path, file, { contentType: file.type, upsert: false });
+    let uploadFile: File;
+    try {
+      uploadFile = await compressProductImage(file);
+    } catch (error) {
+      setUploadState("error");
+      setClientError(error instanceof Error ? error.message : "The selected image could not be compressed.");
+      return;
+    }
+
+    if (previewObjectUrlRef.current) {
+      URL.revokeObjectURL(previewObjectUrlRef.current);
+    }
+    previewObjectUrlRef.current = URL.createObjectURL(uploadFile);
+    setPreviewUrl(previewObjectUrlRef.current);
+    const path = `admin-products/${crypto.randomUUID()}-${uploadFile.name.replace(/[^a-zA-Z0-9._-]/g, "-")}`;
+    const { error } = await supabase.storage.from(storageBucket).upload(path, uploadFile, { contentType: uploadFile.type, upsert: false });
     if (error) {
       setUploadState("error");
       setClientError(`Image upload failed: ${error.message}`);

@@ -1,4 +1,5 @@
 import {
+  getOrderFormPostStatus,
   getJayShakthiOrderFormSlots,
   getJayShakthiOrderFormUrl,
 } from "../../_lib/order-form-slots";
@@ -17,13 +18,14 @@ export async function GET(request: Request) {
     );
   }
 
-  const slots = await getJayShakthiOrderFormSlots(requestedUrl);
+  const availability = await getJayShakthiOrderFormSlots(requestedUrl);
+  const status = getOrderFormPostStatus(availability);
 
   return Response.json(
-    { slots },
+    { status },
     {
       headers: {
-        "Cache-Control": "public, s-maxage=30",
+        "Cache-Control": status ? "public, s-maxage=300" : "no-store",
       },
     },
   );

@@ -62,7 +62,7 @@ export default async function DealDetailPage({ params }: PageProps<"/deals/[id]"
           <div className="grid lg:grid-cols-[0.85fr_1.15fr]">
             <div className="flex min-h-64 items-center justify-center border-b border-slate-200 bg-slate-100 p-6 lg:min-h-full lg:border-b-0 lg:border-r">
               {product?.image_url ? (
-                <img alt={product.name} className="max-h-96 w-full object-contain" src={product.image_url} />
+                <img alt={product.name} className="max-h-96 w-full object-contain" decoding="async" src={product.image_url} />
               ) : (
                 <div className="text-center text-sm font-semibold text-slate-500">Product image unavailable</div>
               )}

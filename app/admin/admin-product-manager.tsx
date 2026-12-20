@@ -14,7 +14,7 @@ import { getJayShakthiOrderFormUrl } from "../_lib/order-form-slots";
 import { firstProductOrderLink } from "../_lib/product-links";
 import { formatPrice } from "../_lib/formatters";
 import { numericPrice } from "../_lib/pricing";
-import ProductPostSlotCount from "../_components/product-post-slot-count";
+import ProductPostSlotStatus from "../_components/product-post-slot-status";
 
 function StatusButton({
   postId,
@@ -165,6 +165,8 @@ export default function AdminProductManager({
           <img
             alt="Product"
             className="h-16 w-16 shrink-0 rounded-xl border border-slate-200 bg-slate-50 object-contain p-1 sm:h-20 sm:w-20"
+            decoding="async"
+            loading="lazy"
             src={post.image_url}
           />
           <div className="min-w-0 flex-1">
@@ -198,8 +200,7 @@ export default function AdminProductManager({
               {status.toUpperCase()}
             </span>
           </div>
-          <ProductPostSlotCount
-            className="mt-2"
+          <ProductPostSlotStatus
             currentStatus={status}
             formUrl={formUrl}
             onStatusDetected={(status) => void syncAutoDetectedStatus(post.id, status)}

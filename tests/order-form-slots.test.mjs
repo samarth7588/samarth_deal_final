@@ -6,6 +6,7 @@ import {
   getJayShakthiOrderFormUrl,
   getOrderFormPostStatus,
   parseJayShakthiOrderFormSlots,
+  orderFormPostStatusFromResponse,
 } from "../app/_lib/order-form-slots.ts";
 
 test("finds a Jay Shakthi order form in a WhatsApp-style Markdown message", () => {
@@ -96,4 +97,11 @@ test("chooses OVER only when every deal type is sold out", () => {
     }),
     "over",
   );
+});
+
+test("reads only a valid LIVE or OVER status from the slot-check API response", () => {
+  assert.equal(orderFormPostStatusFromResponse({ status: "live" }), "live");
+  assert.equal(orderFormPostStatusFromResponse({ status: "over" }), "over");
+  assert.equal(orderFormPostStatusFromResponse({ status: null, slots: [] }), null);
+  assert.equal(orderFormPostStatusFromResponse({ slots: [{ availableSlots: 1 }] }), null);
 });

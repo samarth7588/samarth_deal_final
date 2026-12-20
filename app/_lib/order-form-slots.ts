@@ -8,14 +8,25 @@ export type OrderFormSlotAvailability = {
   slots: OrderFormSlot[];
 };
 
+export type OrderFormPostStatus = "live" | "over";
+
 export function getOrderFormPostStatus(
   availability: OrderFormSlotAvailability | null,
-): "live" | "over" | null {
+): OrderFormPostStatus | null {
   if (!availability) return null;
   if (availability.slots.length === 0) return "over";
   return availability.slots.some((slot) => slot.availableSlots > 0)
     ? "live"
     : "over";
+}
+
+export function orderFormPostStatusFromResponse(value: unknown): OrderFormPostStatus | null {
+  if (typeof value !== "object" || value === null || !("status" in value)) {
+    return null;
+  }
+
+  const status = value.status;
+  return status === "live" || status === "over" ? status : null;
 }
 
 const jayShakthiOrderFormHost = "deal.jayshakthimarketing.com";
@@ -147,7 +158,7 @@ export async function getJayShakthiOrderFormSlots(description: string): Promise<
 
   try {
     const response = await fetch(formUrl, {
-      cache: "no-store",
+      next: { revalidate: 300 },
       headers: { "user-agent": "OrderOnline order-form slot checker/1.0" },
       redirect: "manual",
       signal: AbortSignal.timeout(requestTimeoutMs),

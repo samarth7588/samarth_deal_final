@@ -8,6 +8,7 @@ import { formatDate, formatPrice } from "../../_lib/formatters";
 import { getPublishedProductPost } from "../../_lib/product-posts";
 import { firstProductOrderLink, isAmazonPlatform } from "../../_lib/product-links";
 import { numericPrice } from "../../_lib/pricing";
+import { getOrderFormPostStatus } from "../../_lib/order-form-slots";
 import { whatsappGroupLink } from "../../_lib/whatsapp-group-link";
 
 export const dynamic = "force-dynamic";
@@ -27,7 +28,7 @@ export default async function ProductPostPage({ params }: { params: Promise<{ id
 
   const orderPrice = numericPrice(post.order_price);
   const lessPrice = numericPrice(post.less_price);
-  const isLive = post.status === "live";
+  const isLive = (getOrderFormPostStatus(post.order_form_slots) ?? post.status) === "live";
   const dealInformation = extractDealInformation(post.description);
   const productLink = firstProductOrderLink(post.description);
   const platformName = post.platform?.trim() || productLink?.platform || "Platform not specified";
@@ -51,7 +52,7 @@ export default async function ProductPostPage({ params }: { params: Promise<{ id
         </Link>
         <article className="mt-4 overflow-hidden rounded-3xl border border-slate-200/80 bg-white shadow-xl shadow-slate-900/5 sm:mt-8">
           <div className="relative flex min-h-64 items-center justify-center bg-gradient-to-br from-slate-100 via-[#f8f7fb] to-[#eef5f5] p-5 sm:min-h-[34rem] sm:p-8">
-            <img alt="Product image" className="max-h-[32rem] w-full object-contain" src={post.image_url} />
+            <img alt="Product image" className="max-h-[32rem] w-full object-contain" decoding="async" src={post.image_url} />
             <div className="absolute left-5 top-5 flex flex-wrap gap-2">
               <span className="rounded-full bg-white/95 px-3 py-1.5 text-[10px] font-black text-slate-800">#{post.serial_number ?? "—"}</span>
               <span className={`rounded-full px-3 py-1.5 text-[10px] font-black tracking-[0.13em] ${isLive ? "bg-emerald-500 text-white" : "bg-slate-800 text-white"}`}>{isLive ? "LIVE" : "OVER"}</span>
